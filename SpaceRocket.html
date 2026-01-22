@@ -1,0 +1,430 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Flappy Spaceship</title>
+    <style>
+        :root {
+            --primary-bg: #020205;
+            --accent: #00f2ff;
+            --text-color: #ffffff;
+        }
+
+        body, html {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background-color: var(--primary-bg);
+            font-family: 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+            touch-action: none;
+        }
+
+        #game-container {
+            position: relative;
+            width: 100vw;
+            height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            background: #000;
+        }
+
+        canvas {
+            display: block;
+        }
+
+        #ui-layer {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            color: var(--text-color);
+            z-index: 10;
+        }
+
+        .menu {
+            pointer-events: auto;
+            background: rgba(10, 10, 20, 0.7);
+            padding: 3rem;
+            border-radius: 24px;
+            border: 1px solid rgba(0, 242, 255, 0.2);
+            text-align: center;
+            display: none;
+            backdrop-filter: blur(15px);
+            min-width: 340px;
+            box-shadow: 0 0 40px rgba(0, 0, 0, 0.8);
+        }
+
+        .menu.active {
+            display: block;
+            animation: menuEntry 0.6s cubic-bezier(0.23, 1, 0.32, 1);
+        }
+
+        h1 {
+            margin-top: 0;
+            color: var(--accent);
+            text-transform: uppercase;
+            letter-spacing: 6px;
+            font-size: 2rem;
+            margin-bottom: 2rem;
+            text-shadow: 0 0 20px rgba(0, 242, 255, 0.6);
+        }
+
+        .score-display {
+            font-size: 1.3rem;
+            margin: 1.5rem 0;
+            color: rgba(255, 255, 255, 0.9);
+            font-weight: 300;
+        }
+
+        button {
+            background: linear-gradient(135deg, #00f2ff 0%, #0099ff 100%);
+            color: #020205;
+            border: none;
+            padding: 16px 50px;
+            font-size: 1.2rem;
+            font-weight: 800;
+            border-radius: 40px;
+            cursor: pointer;
+            transition: all 0.3s ease;
+            text-transform: uppercase;
+            letter-spacing: 2px;
+            margin-top: 1rem;
+            box-shadow: 0 4px 15px rgba(0, 242, 255, 0.3);
+        }
+
+        button:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 8px 25px rgba(0, 242, 255, 0.5);
+        }
+
+        #hud {
+            position: absolute;
+            top: 40px;
+            width: 100%;
+            text-align: center;
+            font-size: 4rem;
+            font-weight: 900;
+            color: white;
+            opacity: 0.15;
+            pointer-events: none;
+            transition: opacity 0.5s ease;
+            letter-spacing: 10px;
+        }
+
+        #hud.playing {
+            opacity: 0.6;
+        }
+
+        @keyframes menuEntry {
+            from { opacity: 0; transform: translateY(30px) scale(0.95); }
+            to { opacity: 1; transform: translateY(0) scale(1); }
+        }
+    </style>
+</head>
+<body>
+
+<div id="game-container">
+    <canvas id="gameCanvas"></canvas>
+    
+    <div id="hud">0</div>
+
+    <div id="ui-layer">
+        <div id="start-menu" class="menu active">
+            <h1>UNIVERSE FLIGHT</h1>
+            <p style="opacity: 0.6; letter-spacing: 1px;">NAVIGATE THE COSMOS</p>
+            <div class="score-display" id="high-score-start">BEST RECORD: 0</div>
+            <button onclick="startGame()">LAUNCH</button>
+        </div>
+
+        <div id="game-over-menu" class="menu">
+            <h1 style="color: #ff3e3e;">SIGNAL LOST</h1>
+            <div class="score-display">
+                SCORE: <span id="final-score" style="color: var(--accent);">0</span><br>
+                BEST RECORD: <span id="high-score-end">0</span>
+            </div>
+            <button onclick="startGame()">RETRY</button>
+        </div>
+    </div>
+</div>
+
+<script>
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    const hud = document.getElementById('hud');
+    const startMenu = document.getElementById('start-menu');
+    const gameOverMenu = document.getElementById('game-over-menu');
+    const finalScoreTxt = document.getElementById('final-score');
+    const highScoreStartTxt = document.getElementById('high-score-start');
+    const highScoreEndTxt = document.getElementById('high-score-end');
+
+    const GRAVITY = 0.22;
+    const JUMP = -5.0;
+    const PIPE_WIDTH = 75;
+    const PIPE_GAP = 200;
+    const INITIAL_SPEED = 3.0;
+    const PIPE_DISTANCE = 320;
+
+    let gameState = 'START';
+    let score = 0;
+    let highScore = localStorage.getItem('flappy_spaceship_highscore') || 0;
+    let animationId;
+    let speedMultiplier = 1;
+    let time = 0;
+
+    let ship = {
+        x: 50,
+        y: 0,
+        width: 45, 
+        height: 35,
+        velocity: 0,
+        rotation: 0
+    };
+
+    let pipes = [];
+    let stars = [];
+    let galaxies = [];
+
+    highScoreStartTxt.innerText = `BEST RECORD: ${highScore}`;
+
+    function resize() {
+        canvas.width = window.innerWidth;
+        canvas.height = window.innerHeight;
+        ship.x = canvas.width * 0.25;
+        if (gameState === 'START') ship.y = canvas.height / 2;
+        initStars();
+        initGalaxies();
+    }
+
+    function initStars() {
+        stars = [];
+        // Three layers of stars for parallax
+        for (let i = 0; i < 250; i++) {
+            stars.push({
+                x: Math.random() * canvas.width,
+                y: Math.random() * canvas.height,
+                size: Math.random() * 1.5,
+                speed: (Math.random() * 0.5 + 0.1), // Parallax layers
+                opacity: Math.random(),
+                twinkle: Math.random() * 0.05
+            });
+        }
+    }
+
+    function initGalaxies() {
+        galaxies = [];
+        for (let i = 0; i < 3; i++) {
+            galaxies.push({
+                x: Math.random() * canvas.width,
+                y: Math.random() * canvas.height,
+                size: 200 + Math.random() * 300,
+                color: i === 0 ? 'rgba(100, 50, 255, 0.08)' : (i === 1 ? 'rgba(255, 50, 150, 0.08)' : 'rgba(50, 200, 255, 0.08)'),
+                speed: 0.05
+            });
+        }
+    }
+
+    function drawUniverse() {
+        time += 0.01;
+        
+        // Deep Space Base
+        ctx.fillStyle = '#020208';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        // Render Nebulas/Galaxies
+        galaxies.forEach(g => {
+            const grad = ctx.createRadialGradient(g.x, g.y, 0, g.x, g.y, g.size);
+            grad.addColorStop(0, g.color);
+            grad.addColorStop(1, 'transparent');
+            ctx.fillStyle = grad;
+            ctx.globalCompositeOperation = 'screen';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            ctx.globalCompositeOperation = 'source-over';
+            
+            if (gameState === 'PLAYING') {
+                g.x -= g.speed * speedMultiplier;
+                if (g.x < -g.size) g.x = canvas.width + g.size;
+            }
+        });
+
+        // Render Stars
+        stars.forEach(s => {
+            ctx.fillStyle = `rgba(255, 255, 255, ${s.opacity})`;
+            ctx.beginPath();
+            ctx.arc(s.x, s.y, s.size, 0, Math.PI * 2);
+            ctx.fill();
+
+            s.opacity += s.twinkle;
+            if (s.opacity > 1 || s.opacity < 0.2) s.twinkle *= -1;
+
+            if (gameState === 'PLAYING') {
+                s.x -= s.speed * speedMultiplier;
+                if (s.x < 0) s.x = canvas.width;
+            }
+        });
+    }
+
+    function createPipe() {
+        const minH = 80;
+        const maxH = canvas.height - PIPE_GAP - minH;
+        const topH = Math.floor(Math.random() * (maxH - minH + 1)) + minH;
+        pipes.push({ x: canvas.width, top: topH, passed: false });
+    }
+
+    function drawShip() {
+        ctx.save();
+        ctx.translate(ship.x + ship.width / 2, ship.y + ship.height / 2);
+        ship.rotation = Math.min(Math.PI / 8, Math.max(-Math.PI / 8, ship.velocity * 0.04));
+        ctx.rotate(ship.rotation);
+
+        // Energy Glow
+        const aura = ctx.createRadialGradient(0, 0, 5, 0, 0, 25);
+        aura.addColorStop(0, 'rgba(0, 242, 255, 0.3)');
+        aura.addColorStop(1, 'rgba(0, 242, 255, 0)');
+        ctx.fillStyle = aura;
+        ctx.beginPath();
+        ctx.arc(0, 0, 25, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Ship Body
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.moveTo(18, 0);
+        ctx.lineTo(-12, -14);
+        ctx.lineTo(-6, 0);
+        ctx.lineTo(-12, 14);
+        ctx.closePath();
+        ctx.fill();
+
+        // Core
+        ctx.fillStyle = '#00f2ff';
+        ctx.beginPath();
+        ctx.moveTo(10, 0);
+        ctx.lineTo(-6, -8);
+        ctx.lineTo(-2, 0);
+        ctx.lineTo(-6, 8);
+        ctx.closePath();
+        ctx.fill();
+
+        if (gameState === 'PLAYING') {
+            const eng = ctx.createRadialGradient(-8, 0, 0, -8, 0, 15 + Math.random() * 5);
+            eng.addColorStop(0, 'rgba(0, 242, 255, 0.8)');
+            eng.addColorStop(1, 'transparent');
+            ctx.fillStyle = eng;
+            ctx.beginPath();
+            ctx.arc(-8, 0, 15, 0, Math.PI * 2);
+            ctx.fill();
+        }
+        ctx.restore();
+    }
+
+    function drawPipes() {
+        pipes.forEach(p => {
+            const grad = ctx.createLinearGradient(p.x, 0, p.x + PIPE_WIDTH, 0);
+            grad.addColorStop(0, '#050510');
+            grad.addColorStop(0.5, '#151530');
+            grad.addColorStop(1, '#050510');
+            ctx.fillStyle = grad;
+            ctx.strokeStyle = 'rgba(0, 242, 255, 0.3)';
+            ctx.lineWidth = 1;
+
+            ctx.fillRect(p.x, 0, PIPE_WIDTH, p.top);
+            ctx.strokeRect(p.x, 0, PIPE_WIDTH, p.top);
+            const bY = p.top + PIPE_GAP;
+            ctx.fillRect(p.x, bY, PIPE_WIDTH, canvas.height - bY);
+            ctx.strokeRect(p.x, bY, PIPE_WIDTH, canvas.height - bY);
+
+            ctx.fillStyle = '#00f2ff';
+            ctx.globalAlpha = 0.3;
+            ctx.fillRect(p.x, p.top - 3, PIPE_WIDTH, 3);
+            ctx.fillRect(p.x, bY, PIPE_WIDTH, 3);
+            ctx.globalAlpha = 1.0;
+
+            if (gameState === 'PLAYING') p.x -= INITIAL_SPEED * speedMultiplier;
+        });
+        if (pipes.length > 0 && pipes[0].x < -PIPE_WIDTH) pipes.shift();
+    }
+
+    function checkCollision() {
+        if (ship.y < -50 || ship.y + ship.height > canvas.height + 50) return true;
+        for (let p of pipes) {
+            const sCX = ship.x + ship.width/2;
+            const sCY = ship.y + ship.height/2;
+            if (sCX + 12 > p.x && sCX - 12 < p.x + PIPE_WIDTH) {
+                if (sCY - 12 < p.top || sCY + 12 > p.top + PIPE_GAP) return true;
+            }
+            if (!p.passed && sCX > p.x + PIPE_WIDTH) {
+                p.passed = true;
+                score++;
+                hud.innerText = score;
+                if (score > 0 && score % 10 === 0) speedMultiplier *= 1.05;
+            }
+        }
+        return false;
+    }
+
+    function gameLoop() {
+        drawUniverse();
+        if (gameState === 'PLAYING') {
+            ship.velocity += GRAVITY;
+            ship.y += ship.velocity;
+            if (pipes.length === 0 || (canvas.width - pipes[pipes.length - 1].x) >= (PIPE_DISTANCE / speedMultiplier)) {
+                createPipe();
+            }
+            if (checkCollision()) endGame();
+        }
+        drawPipes();
+        drawShip();
+        animationId = requestAnimationFrame(gameLoop);
+    }
+
+    function handleInteraction() {
+        if (gameState === 'PLAYING') ship.velocity = JUMP;
+        else if (gameState === 'START') startGame();
+    }
+
+    function startGame() {
+        score = 0;
+        speedMultiplier = 1;
+        ship.y = canvas.height / 2;
+        ship.velocity = 0;
+        pipes = [];
+        gameState = 'PLAYING';
+        hud.innerText = '0';
+        hud.className = 'playing';
+        startMenu.classList.remove('active');
+        gameOverMenu.classList.remove('active');
+        if (!animationId) gameLoop();
+    }
+
+    function endGame() {
+        gameState = 'GAMEOVER';
+        hud.className = '';
+        if (score > highScore) {
+            highScore = score;
+            localStorage.setItem('flappy_spaceship_highscore', highScore);
+        }
+        finalScoreTxt.innerText = score;
+        highScoreEndTxt.innerText = highScore;
+        gameOverMenu.classList.add('active');
+    }
+
+    window.addEventListener('mousedown', (e) => { if (e.target.tagName !== 'BUTTON') handleInteraction(); });
+    window.addEventListener('touchstart', (e) => { if (e.target.tagName !== 'BUTTON') { handleInteraction(); e.preventDefault(); } }, { passive: false });
+    window.addEventListener('keydown', (e) => { if (e.code === 'Space' || e.code === 'ArrowUp') handleInteraction(); });
+
+    window.addEventListener('resize', resize);
+    resize();
+    gameLoop();
+</script>
+</body>
+</html>
